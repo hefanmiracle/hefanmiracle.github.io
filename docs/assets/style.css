@@ -35,8 +35,10 @@ nav a { color: var(--soft); font-size: .92rem }
 .langs span[aria-hidden] { color: #81909a }
 .langs span[aria-current] { font-weight: 700 }
 nav a:hover, .langs a:hover, .brand:hover { text-decoration: underline }
-nav a[aria-current], body:has(#housing-monitor:target) nav a[href$="#housing-monitor"],
-body:has(#unused-housing:target) nav a[href$="#unused-housing"] { color: var(--deep); font-weight: 650; text-decoration: underline; text-underline-offset: .42em }
+nav a[aria-current], body:has(#housing-monitor:target) nav a[href$="housing-monitor/"],
+body:has(#unused-housing:target) nav a[href$="unused-housing/"] { color: var(--deep); font-weight: 650; text-decoration: underline; text-underline-offset: .42em }
+/* Keep the entire masthead in view on legacy /#about links, even if the nav wraps. */
+#about { scroll-margin-top: 14rem }
 .feature:target { border-top-color: var(--accent); background: linear-gradient(#f0f6f9, transparent 85%) }
 .feature:target > h2 { color: var(--accent) }
 .section.feature h3 a { color: var(--accent) }

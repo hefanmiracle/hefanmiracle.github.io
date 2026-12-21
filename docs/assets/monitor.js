@@ -3,7 +3,8 @@
   const $ = id => document.getElementById(id);
   const zh = document.documentElement.lang.startsWith('zh');
   const t = (en, cn) => zh ? cn : en;
-  const {cities, index} = JSON.parse($('monitor-data').textContent);
+  const {cities, index, areaAliases} = JSON.parse($('monitor-data').textContent);
+  const compact = matchMedia('(max-width: 54rem)');
   const first = 2020;
   const areaLast = first + cities[0].areas.length - 1;
   const years = index.map((_, i) => first + i);
@@ -11,6 +12,11 @@
   const name = c => zh ? c.name : c.en;
   const province = c => zh ? c.province : c.provinceEn;
   const cityList = [...cities].sort((a, b) => name(a).localeCompare(name(b), document.documentElement.lang));
+  // Confirmed platform directory coverage only. This does not move or merge records.
+  const crossBorder = {
+    '210100': ['望花区'], '230100': ['肇东市'], '320100': ['句容'],
+    '440100': ['南海', '顺德'], '440600': ['白云', '番禺'], '510100': ['天府新区']
+  };
   const param = new URLSearchParams(location.search);
   let city = cities.find(c => c.id === param.get('city')) || cities.find(c => c.name === '昆明');
   let fixed = param.get('scale') !== 'peer';
@@ -51,8 +57,10 @@
     document.querySelector('.langs a').search = query;
   }
 
-  function selectYear(y, second = false) {
+  // A shared control acts on the active panel. A panel's own controls can change focus.
+  function selectYear(y, second = onRight) {
     if (!available(y)) return;
+    const previous = selectedYear();
     onRight = second;
     if (second) {
       if (y === year) year = other;
@@ -61,7 +69,7 @@
       if (y === other) other = year;
       year = y;
     }
-    $('area-search').value = '';
+    if (y !== previous) $('area-search').value = '';
     render();
   }
 
@@ -106,6 +114,33 @@
     北京: 'above', 上海: 'right', 广州: 'above', 成都: 'left', 昆明: 'left', 哈尔滨: 'left',
     兰州: 'left', 海口: 'left', 青岛: 'right'
   };
+  // Give imprecise touches near a cluster the same choices as the city picker.
+  function enableTouchPicking(canvas, y, second) {
+    let touch = false;
+    canvas.addEventListener('pointerdown', event => { touch = event.pointerType === 'touch'; });
+    canvas.addEventListener('click', event => {
+      if (!touch || !event.detail) return;
+      const rect = canvas.getBoundingClientRect();
+      const distance = c => Math.hypot(event.clientX - rect.left - c.x * rect.width / 1040,
+                                       event.clientY - rect.top - c.y * rect.height / 800);
+      const nearby = cities.filter(c => distance(c) <= 22).sort((a, b) => distance(a) - distance(b));
+      if (!nearby.length) return;
+      event.stopPropagation();
+      if (nearby.length === 1) {
+        selectCity(nearby[0], second);
+        return;
+      }
+      $('nearby-title').textContent = t('Nearby cities', '附近城市') + ' · ' + y;
+      $('nearby-options').replaceChildren(...nearby.map(c => cityOption(c, y, () => {
+        $('nearby').close();
+        selectCity(c, second);
+      })));
+      $('nearby').showModal();
+      $('nearby-options').scrollTop = 0;
+    }, true);
+  }
+  $('close-nearby').onclick = () => $('nearby').close();
+
   function drawMap(y, second) {
     const panel = el('div', 'map-panel');
     const row = el('div', 'map-caption');
@@ -164,6 +199,7 @@
       return marker;
     });
     canvas.append(...points);
+    enableTouchPicking(canvas, y, second);
     panel.append(row, canvas);
     return panel;
   }
@@ -208,31 +244,45 @@
       return item;
     });
     $('sequence').replaceChildren(...timeline);
-    $('area-title').textContent = t('Areas in ' + year, year + ' 年片区');
+    $('goto-areas').textContent = (year > areaLast
+      ? t('View ' + areaLast + ' areas', '查看 ' + areaLast + ' 年片区')
+      : t('View areas', '查看片区')) + ' ↓';
+    $('area-title').replaceChildren(el('span', 'area-city', name(city) + ' · '), t('Areas in ' + year, year + ' 年片区'));
     $('area-search').hidden = year > areaLast;
+    const spansCities = city.areas[year - first]?.some(([area]) => crossBorder[city.id]?.includes(area));
     $('area-help').textContent = year > areaLast ? t('No area data for this year.', '本年暂无片区数据。')
+      : spansCities ? t('Bands compare areas within the same city and year. Platform areas may cross municipal boundaries.',
+                        '按平台片区划分，可能跨行政边界。档位在同城同年内比较。')
       : t('Areas are compared within the same city and year. Original names are shown in Chinese.',
           '片区档位按本市当年的相对水平划分。');
     renderAreas();
   }
 
+  function goToAreas() {
+    if (selectedYear() > areaLast) selectYear(areaLast);
+    $('area-title').focus({preventScroll: true});
+    $('areas').scrollIntoView({block: 'start'});
+  }
+  $('goto-areas').onclick = goToAreas;
+
   function renderAreas() {
     const year = selectedYear();
     const results = $('area-results');
+    $('clear-area').hidden = !$('area-search').value || year > areaLast;
     if (year > areaLast) {
-      const jump = button(t('View ' + areaLast, '切换到 ' + areaLast + ' 年'), () => {
-        selectYear(areaLast);
-        $('area-search').focus({preventScroll: true});
-      }, 'plain-link');
+      const jump = button(t('View ' + areaLast, '切换到 ' + areaLast + ' 年'), goToAreas, 'plain-link');
       results.replaceChildren(jump);
       return;
     }
     const areas = city.areas[year - first];
-    const needle = $('area-search').value.trim();
+    const needle = normalize($('area-search').value);
     const labels = {1: names[0], 2: names[2], 3: names[4],
       small_sample: t('Small sample', '样本少'), no_comparison: t('No comparison', '缺少同城对照')};
-    const ordered = areas.filter(([area]) => area.includes(needle))
-      .sort((a, b) => Number(typeof b[1] === 'number') - Number(typeof a[1] === 'number'));
+    // An alias can retrieve a source label. It never combines or relabels rows.
+    const aliases = areaAliases[city.id] || {};
+    const score = ([area]) => searchRank(needle, [area], aliases[area] || []);
+    const ordered = areas.filter(row => score(row) < Infinity)
+      .sort((a, b) => score(a) - score(b) || Number(typeof b[1] === 'number') - Number(typeof a[1] === 'number'));
     const rows = ordered.map(([area, status]) => {
       const row = el('li');
       const label = el('span');
@@ -255,15 +305,20 @@
       if (rows.length > 6) results.append(el('p', 'note scroll-note', t(
         rows.length + ' areas · Scroll to see more', '共 ' + rows.length + ' 个片区，可滚动查看')));
     }
-    else results.append(el('p', 'note', needle ? t('No matching area.', '没有匹配的片区。') : t('No area records.', '本期没有片区记录。')));
+    else {
+      results.append(el('p', 'note', needle ? t('No matching area.', '没有匹配的片区。') : t('No area records.', '本期没有片区记录。')));
+      if (needle) results.append(button(t('Show all areas', '查看全部片区'), clearArea, 'plain-link'));
+    }
   }
 
   function selectCity(c, second = onRight) {
     onRight = second;
     city = c;
     $('find').value = '';
+    $('clear-city').hidden = true;
     $('area-search').value = '';
     render();
+    if (compact.matches) document.querySelector('.selection').scrollIntoView({block: 'nearest'});
   }
 
   function closePicker() {
@@ -272,23 +327,35 @@
   }
 
   const normalize = value => value.toLowerCase().replace(/[\s'’]/g, '');
+  function searchRank(needle, originals, synonyms) {
+    if (!needle) return 0;
+    const primary = originals.map(normalize);
+    const aliases = synonyms.map(normalize);
+    if (primary.includes(needle)) return 0;
+    if (aliases.includes(needle)) return 1;
+    const all = primary.concat(aliases);
+    if (all.some(s => s.startsWith(needle))) return 2;
+    return all.some(s => s.includes(needle)) ? 3 : Infinity;
+  }
+  function cityOption(c, y, choose) {
+    const item = button(null, choose, 'city-option');
+    const description = el('span', '', name(c));
+    description.append(el('small', '', province(c)));
+    const label = el('span');
+    label.append(dot(level(c, y)), band(c, y));
+    item.append(description, label);
+    return item;
+  }
   function showPicker() {
     const picker = $('city-options');
     const needle = normalize($('find').value);
-    const matches = cityList.filter(c =>
-      [c.name + '市', c.en, c.province, c.provinceEn].some(value => normalize(value).includes(needle)));
-    picker.replaceChildren(...matches.map(c => {
-      const item = button(null, () => {
-        selectCity(c);
-        $('list').focus({preventScroll: true});
-      });
-      const description = el('span', '', name(c));
-      description.append(el('small', '', province(c)));
-      const label = el('span');
-      label.append(dot(level(c, selectedYear())), band(c, selectedYear()));
-      item.append(description, label);
-      return item;
-    }));
+    $('clear-city').hidden = !$('find').value;
+    const score = c => searchRank(needle, [c.name, c.name + '市', c.en], [c.province, c.provinceEn]);
+    const matches = cityList.filter(c => score(c) < Infinity).sort((a, b) => score(a) - score(b));
+    picker.replaceChildren(...matches.map(c => cityOption(c, selectedYear(), () => {
+      selectCity(c);
+      $('list').focus({preventScroll: true});
+    })));
     if (!matches.length) picker.append(el('p', 'note', t('No match in the 90 cities.', '样本城市中没有匹配项。')));
     picker.hidden = false;
     picker.scrollTop = 0;
@@ -296,13 +363,22 @@
   }
 
   const finder = document.querySelector('.finder');
+  $('clear-city').onclick = () => {
+    $('find').value = '';
+    $('find').focus();
+    showPicker();
+  };
   $('list').onclick = () => {
     if (!$('city-options').hidden) return closePicker();
     $('find').value = '';
     showPicker();
     $('find').focus();
   };
-  $('find').onfocus = $('find').oninput = $('find').onclick = showPicker;
+  $('find').onfocus = () => {
+    if (compact.matches) finder.scrollIntoView({block: 'start'});
+    showPicker();
+  };
+  $('find').oninput = $('find').onclick = showPicker;
   finder.onkeydown = event => {
     if (event.isComposing) return;
     if (event.key === 'Escape') {
@@ -317,7 +393,7 @@
       items[0]?.click();
       return;
     }
-    if (['ArrowDown', 'ArrowUp'].includes(event.key) && items.length) {
+    if (['ArrowDown', 'ArrowUp'].includes(event.key) && items.length && !$('city-options').hidden) {
       event.preventDefault();
       const i = items.indexOf(document.activeElement);
       const step = event.key === 'ArrowDown' ? 1 : -1;
@@ -325,8 +401,30 @@
     }
   };
   document.addEventListener('pointerdown', event => { if (!finder.contains(event.target)) closePicker(); });
-  finder.onfocusout = event => { if (!finder.contains(event.relatedTarget)) closePicker(); };
+  // Some touch browsers blur the input without focusing the tapped button.
+  // Outside taps are already covered by pointerdown. Keep the list open until the click.
+  finder.onfocusout = event => {
+    if (event.relatedTarget && !finder.contains(event.relatedTarget)) closePicker();
+  };
+  function clearArea() {
+    $('area-search').value = '';
+    renderAreas();
+    $('area-search').focus({preventScroll: true});
+  }
+  $('clear-area').onclick = clearArea;
   $('area-search').oninput = renderAreas;
+  $('area-search').onkeydown = event => {
+    if (event.isComposing || event.key !== 'Enter') return;
+    event.preventDefault();
+    const top = $('area-results').querySelector('li');
+    if (!top) return;
+    $('area-search').value = top.firstElementChild.textContent;
+    renderAreas();
+    const result = $('area-results').querySelector('li');
+    result.tabIndex = -1;
+    result.focus({preventScroll: true});
+    result.scrollIntoView({block: 'nearest'});
+  };
   $('fixed').onclick = () => { fixed = true; render(); };
   $('peer').onclick = () => { fixed = false; render(); };
   $('compare').onclick = () => {
