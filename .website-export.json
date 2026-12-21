@@ -2,13 +2,22 @@
   "releases": {},
   "files": [
     ".nojekyll",
+    "assets/china-provinces.svg",
+    "assets/housing-facade.svg",
+    "assets/housing-sources.txt",
+    "assets/housing.css",
     "assets/mark.svg",
+    "assets/monitor.js",
     "assets/style.css",
     "data/index.html",
     "files/hefan-zheng.jpg",
+    "housing-monitor/index.html",
     "index.html",
+    "unused-housing/index.html",
     "zh/data/index.html",
-    "zh/index.html"
+    "zh/housing-monitor/index.html",
+    "zh/index.html",
+    "zh/unused-housing/index.html"
   ],
   "format": 1
 }
